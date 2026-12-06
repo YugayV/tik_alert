@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIVE Alerts — вход</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Russo+One&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #0d0b14; --panel: #17141f; --line: #2e2940; --text: #ece9f5; --muted: #9a93b0; --accent: #ff2d75; --accent2: #25f4ee; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; background: radial-gradient(circle at 30% 20%, #2a0f2a, var(--bg) 60%); color: var(--text); font: 15px Inter, system-ui, sans-serif; }
+  form { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px 24px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  h1 { margin: 0 0 4px; font: 26px 'Russo One', sans-serif; }
+  h1 span { color: var(--accent); text-shadow: 0 0 10px var(--accent); }
+  p { margin: 0 0 20px; color: var(--muted); font-size: 13.5px; }
+  input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #1f1b2b; color: var(--text); font: inherit; }
+  input:focus { outline: none; border-color: var(--accent2); }
+  button { width: 100%; margin-top: 14px; padding: 12px; border: 0; border-radius: 10px; background: linear-gradient(135deg, var(--accent), #b0207a); color: #fff; font: 600 15px Inter, sans-serif; cursor: pointer; }
+  .err { margin-top: 12px; color: #ff9a9a; font-size: 13.5px; min-height: 1em; }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1><span>◉</span> LIVE Alerts</h1>
+  <p>Панель управления оверлеями эфира</p>
+  <input type="password" name="password" placeholder="Пароль" autofocus required autocomplete="current-password">
+  <button type="submit">Войти</button>
+  <div class="err" id="err"></div>
+</form>
+<script>
+  const e = new URLSearchParams(location.search).get('e');
+  document.getElementById('err').textContent = e === 'bad' ? 'Неверный пароль' : e === 'wait' ? 'Слишком много попыток. Подождите 5 минут.' : '';
+</script>
+</body>
+</html>

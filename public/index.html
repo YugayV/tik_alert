@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIVE Alerts — панель</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Russo+One&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">◉</span> LIVE Alerts</div>
+  <div class="row gap">
+    <div class="status" id="status"><span class="dot"></span><span id="statusText">Не подключено</span></div>
+    <form method="post" action="/logout" id="logoutForm" hidden><button class="small" title="Выйти">Выйти</button></form>
+  </div>
+</header>
+
+<main>
+  <section class="col-left">
+    <div class="card">
+      <h2>Подключение к TikTok LIVE</h2>
+      <label>Ваш ник в TikTok
+        <div class="row"><span class="at">@</span><input id="username" placeholder="your_nickname" autocomplete="off"></div>
+      </label>
+      <div class="row gap">
+        <button id="connectBtn" class="primary">Подключить</button>
+        <button id="disconnectBtn">Отключить</button>
+      </div>
+      <p class="hint">Трансляция уже должна идти. Программа слушает события вашего эфира: вход зрителей, подарки, батлы.</p>
+      <div class="row gap wrap">
+        <span class="pill" id="battlePill">Батл: нет</span>
+        <button id="battleOn" class="small">Батл вручную ▶</button>
+        <button id="battleOff" class="small">Стоп батл</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Оверлей для эфира</h2>
+      <p class="hint">Добавьте эту ссылку как источник <b>«Браузер»</b> (Browser source / Link) в TikTok LIVE Studio или OBS. Размер 1080×1920 для вертикального эфира. Фон прозрачный.</p>
+      <div class="row gap"><input id="overlayUrl" readonly><button class="small" data-copy="overlayUrl">Копировать</button></div>
+      <p class="hint">Ссылка секретная, никому её не показывайте. Нужен зелёный фон для захвата окна? Добавьте <code>?green</code> в конец ссылки.</p>
+      <div class="preview-wrap">
+        <iframe id="preview" title="Предпросмотр оверлея"></iframe>
+        <button id="previewSound" class="small ghost">🔇 Звук превью</button>
+      </div>
+      <div class="row gap wrap"><button id="stopAll" class="small danger">Остановить всё на экране</button><button id="newKey" class="small">Новая секретная ссылка</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between"><h2>Виджеты</h2><button id="resetStats" class="small">Сбросить счётчики</button></div>
+      <p class="hint">Отдельные источники «Браузер», их можно двигать по экрану. Счётчики считаются с момента запуска программы или сброса.</p>
+      <div class="stats" id="stats"></div>
+      <div class="widget-link"><b>Цели</b> <span class="hint">размер 600×110 на одну цель</span>
+        <div class="row gap"><input id="wGoal" readonly><button class="small" data-copy="wGoal">Копировать</button></div></div>
+      <div class="widget-link"><b>Топ дарителей</b> <span class="hint">500×360</span>
+        <div class="row gap"><input id="wTop" readonly><button class="small" data-copy="wTop">Копировать</button></div></div>
+      <div class="widget-link"><b>Чат на экране</b> <span class="hint">500×600</span>
+        <div class="row gap"><input id="wChat" readonly><button class="small" data-copy="wChat">Копировать</button></div></div>
+      <h3>Цели</h3>
+      <div id="goals"></div>
+      <button id="addGoal" class="small">+ Цель</button>
+      <div class="grid two">
+        <label>Заголовок топа<input id="topTitle"></label>
+        <label>Мест в топе<input id="topCount" type="number" min="1" max="20"></label>
+        <label>Сообщений в чате<input id="chatMax" type="number" min="1" max="30"></label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Проверка событий</h2>
+      <p class="hint">Эмулирует событие, как будто оно пришло из TikTok: срабатывают ваши правила.</p>
+      <div class="tests">
+        <button data-test='{"type":"join","nickname":"Новый зритель"}'>👋 Вход зрителя</button>
+        <button data-test='{"type":"gift","giftName":"Rose","count":1,"diamonds":1}'>🌹 Роза (1💎)</button>
+        <button data-test='{"type":"gift","giftName":"Galaxy","count":1,"diamonds":1000}'>🌌 Galaxy (1000💎)</button>
+        <button data-test='{"type":"chat","comment":"!салют"}'>💬 Чат: !салют</button>
+        <button data-test='{"type":"like","count":50}'>❤️ 50 лайков</button>
+        <button data-test='{"type":"follow"}'>➕ Подписка</button>
+        <button data-test='{"type":"share"}'>↗️ Репост</button>
+        <button data-test='{"type":"battle_start","opponents":"Вы VS Соперник"}'>⚔️ Старт батла</button>
+        <button data-test='{"type":"battle_win"}'>🏆 Победа</button>
+        <button data-test='{"type":"battle_lose"}'>💔 Поражение</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Настройки</h2>
+      <label>Один зритель вызывает «вход» не чаще, чем раз в (мин)<input id="joinCooldownMin" type="number" min="0"></label>
+      <label>Длительность батла, если TikTok не прислал конец (мин)<input id="battleLengthMin" type="number" min="1"></label>
+      <label class="check"><input id="autoReconnect" type="checkbox"> Переподключаться автоматически</label>
+    </div>
+  </section>
+
+  <section class="col-right">
+    <div class="card">
+      <div class="row between"><h2>Медиа: видео, гифки, звуки</h2><span class="hint" id="mediaCount"></span></div>
+      <label class="drop" id="drop">
+        <input type="file" id="fileInput" multiple accept="video/*,image/*,audio/*" hidden>
+        <b>Перетащите файлы сюда</b> или нажмите, чтобы выбрать<br>
+        <span class="hint">MP4 / WebM (с прозрачностью) / GIF / PNG / MP3 · видео 9:16, 3–5 сек</span>
+        <div class="progress" id="progress" hidden><div></div></div>
+      </label>
+      <div class="media-list" id="mediaList"></div>
+    </div>
+
+    <div class="card">
+      <div class="row between"><h2>Правила</h2><button id="addRule" class="small primary">+ Правило</button></div>
+      <p class="hint">Когда приходит событие, срабатывает <b>первое</b> подходящее правило сверху. Ставьте частные правила (конкретный зритель, дорогой подарок) выше общих. Поле «Ники» — через запятую, для VIP-входа.</p>
+      <div id="rules"></div>
+      <div class="row gap sticky-save"><button id="saveBtn" class="primary">Сохранить</button><span id="saveState" class="hint"></span></div>
+    </div>
+
+    <div class="card">
+      <h2>Журнал</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+</main>
+
+<template id="ruleTpl">
+  <div class="rule">
+    <div class="rule-head">
+      <label class="switch"><input type="checkbox" data-f="enabled"><span></span></label>
+      <input class="rule-name" data-f="name" placeholder="Название правила">
+      <div class="rule-tools">
+        <button class="icon" data-act="up" title="Выше">↑</button>
+        <button class="icon" data-act="down" title="Ниже">↓</button>
+        <button class="icon" data-act="test" title="Показать на оверлее">▶</button>
+        <button class="icon danger" data-act="del" title="Удалить">✕</button>
+      </div>
+    </div>
+    <div class="grid">
+      <label>Событие
+        <select data-f="event">
+          <option value="join">👋 Вход зрителя</option>
+          <option value="gift">🎁 Подарок</option>
+          <option value="chat">💬 Команда в чате</option>
+          <option value="follow">➕ Подписка</option>
+          <option value="share">↗️ Репост</option>
+          <option value="like">❤️ Лайки (пачка)</option>
+          <option value="battle_start">⚔️ Старт батла</option>
+          <option value="battle_win">🏆 Победа в батле</option>
+          <option value="battle_lose">💔 Поражение в батле</option>
+          <option value="battle_end">🏁 Конец батла (любой)</option>
+        </select>
+      </label>
+      <label data-show="join gift chat follow share like">Только эти ники<input data-f="users" placeholder="все зрители"></label>
+      <label data-show="chat">Слово / команда в сообщении<input data-f="keyword" placeholder="напр. !салют (пусто = любое)"></label>
+      <label data-show="gift">Название подарка<input data-f="giftName" placeholder="любой (напр. Rose)"></label>
+      <label data-show="gift"><span data-minlabel>Минимум 💎 за подарок</span><input data-f="minDiamonds" type="number" min="0"></label>
+      <label data-show="like">Минимум лайков в пачке<input data-f="minDiamonds" data-alias type="number" min="0"></label>
+      <label>Пауза между запусками (сек)<input data-f="cooldownSec" type="number" min="0"></label>
+      <label class="check" data-show="join gift chat follow share like"><input type="checkbox" data-f="battleOnly"> Только во время батла</label>
+    </div>
+    <div class="grid action">
+      <label>Что показать
+        <select data-f="action.type">
+          <option value="video">🎬 Моё видео / гифка</option>
+          <option value="animation">✨ Встроенная анимация</option>
+        </select>
+      </label>
+      <label data-type="animation">Анимация
+        <select data-f="action.animation">
+          <option value="banner">Неоновая плашка</option>
+          <option value="confetti">Конфетти 🎉</option>
+          <option value="fireworks">Салют 🎆</option>
+          <option value="hearts">Сердечки ❤️</option>
+          <option value="diamonds">Дождь алмазов 💎</option>
+          <option value="roses">Розы 🌹</option>
+          <option value="fire">Огонь 🔥</option>
+          <option value="shake">Тряска экрана + взрыв 💥</option>
+          <option value="glow">Пульсирующий текст</option>
+        </select>
+      </label>
+      <label><span data-medialabel>Файл</span><select data-f="action.media" class="media-select"></select></label>
+      <label class="wide">Текст <span class="hint">{nickname} {user} {giftName} {count} {diamonds} {comment} {opponents}</span><input data-f="action.text"></label>
+      <label>Громкость<input data-f="action.volume" type="range" min="0" max="1" step="0.05"></label>
+      <label><span data-durlabel>Длительность (сек)</span><input data-f="action.duration" type="number" min="0" step="0.5"></label>
+      <label class="check" data-type="video"><input type="checkbox" data-f="action.chromakey"> Убрать зелёный фон</label>
+    </div>
+  </div>
+</template>
+
+<script src="/admin.js"></script>
+</body>
+</html>

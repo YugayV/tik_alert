@@ -1,0 +1,20 @@
+{
+  "name": "tiktok-live-alerts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Видео на вход зрителей и бонусные анимации на подарки и батлы для TikTok LIVE",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^2.0.2",
+    "tiktok-live-connector": "^2.5.0",
+    "ws": "^8.18.3"
+  }
+}
