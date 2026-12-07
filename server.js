@@ -342,7 +342,7 @@ async function connectTikTok() {
   pushStatus();
 
   const { TikTokLiveConnection, WebcastEvent } = await import('tiktok-live-connector');
-  const conn = new TikTokLiveConnection(username, { enableExtendedGiftInfo: true, ...(SIGN_API_KEY ? { signApiKey: SIGN_API_KEY } : {}) });
+  const conn = new TikTokLiveConnection(username, { enableExtendedGiftInfo: false, ...(SIGN_API_KEY ? { signApiKey: SIGN_API_KEY } : {}) });
   state.connection = conn;
 
   conn.on(WebcastEvent.MEMBER, (d) => handleEvent({ type: 'join', ...userInfo(d) }));
