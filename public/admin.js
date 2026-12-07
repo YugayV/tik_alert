@@ -25,6 +25,16 @@
     $('#topTitle').value = config.widgets.topTitle;
     $('#topCount').value = config.widgets.topCount;
     $('#chatMax').value = config.widgets.chatMax;
+    const t = config.tts || {};
+    $('#ttsEnabled').checked = !!t.enabled;
+    $('#ttsMode').value = t.mode || 'all';
+    $('#ttsCommand').value = t.command ?? '!г';
+    $('#ttsLang').value = t.lang || 'ru';
+    $('#ttsUserCooldownSec').value = t.userCooldownSec ?? 10;
+    $('#ttsMaxLen').value = t.maxLen ?? 150;
+    $('#ttsVolume').value = t.volume ?? 0.9;
+    $('#ttsTemplate').value = t.template ?? '{nickname} пишет: {comment}';
+    $('#ttsCommandBox').hidden = $('#ttsMode').value !== 'command';
     renderStatus(st.status);
     renderLinks();
     renderStats(st.widgets);
@@ -204,7 +214,7 @@
     return {
       id: crypto.randomUUID(), name: 'Новое правило', enabled: true, event: 'join',
       users: '', giftName: '', keyword: '', minDiamonds: 0, battleOnly: false, cooldownSec: 3,
-      action: { type: media.length ? 'video' : 'animation', animation: 'banner', media: '', text: '{nickname} зашёл на стрим!', volume: 0.8, duration: 0, chromakey: false },
+      action: { type: media.length ? 'video' : 'animation', animation: 'banner', media: '', text: '{nickname} зашёл на стрим!', volume: 0.8, duration: 0, chromakey: false, tts: '' },
     };
   }
 
@@ -257,6 +267,11 @@
     config.joinCooldownMin = Number($('#joinCooldownMin').value) || 0;
     config.battleLengthMin = Number($('#battleLengthMin').value) || 6;
     config.autoReconnect = $('#autoReconnect').checked;
+    config.tts = {
+      enabled: $('#ttsEnabled').checked, mode: $('#ttsMode').value, command: $('#ttsCommand').value.trim(),
+      lang: $('#ttsLang').value, userCooldownSec: Number($('#ttsUserCooldownSec').value) || 0,
+      maxLen: Number($('#ttsMaxLen').value) || 150, volume: Number($('#ttsVolume').value), template: $('#ttsTemplate').value,
+    };
     config.widgets = { topTitle: $('#topTitle').value, topCount: Number($('#topCount').value) || 5, chatMax: Number($('#chatMax').value) || 8 };
     const res = await api('/api/config', { method: 'PUT', body: config });
     config = res.config;
@@ -268,6 +283,19 @@
   $('#addRule').onclick = () => { config.rules.unshift(newRule()); markDirty(); renderRules(); };
   $('#saveBtn').onclick = () => save().catch((e) => alert(e.message));
   for (const id of ['joinCooldownMin', 'battleLengthMin', 'autoReconnect']) $('#' + id).addEventListener('change', () => save());
+  for (const id of ['ttsEnabled', 'ttsMode', 'ttsCommand', 'ttsLang', 'ttsUserCooldownSec', 'ttsMaxLen', 'ttsVolume', 'ttsTemplate']) {
+    $('#' + id).addEventListener('change', () => { $('#ttsCommandBox').hidden = $('#ttsMode').value !== 'command'; save().catch((e) => alert(e.message)); });
+  }
+  let ttsAudio = null;
+  $('#ttsTestBtn').onclick = async () => {
+    const text = $('#ttsTest').value.trim();
+    if (!text) return;
+    ttsAudio?.pause();
+    ttsAudio = new Audio(`/tts/${config.overlayKey}?l=${$('#ttsLang').value}&t=${encodeURIComponent(text)}`);
+    ttsAudio.volume = Number($('#ttsVolume').value);
+    ttsAudio.play().catch(() => {});
+    api('/api/say', { method: 'POST', body: { text } }).catch((e) => alert(e.message));
+  };
   addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
   addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); } });
 

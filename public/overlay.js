@@ -24,6 +24,7 @@
     if (busy || !queue.length) return;
     busy = true;
     const { action, event } = queue.shift();
+    if (action.tts) say(action.tts, action.volume, action.lang, true);
     const run = action.type === 'video' && action.media ? playMedia : playAnimation;
     current = run(action, event, () => {
       current = null;
@@ -34,6 +35,50 @@
   function stopAll() {
     queue.length = 0;
     current?.stop();
+    speech.length = 0;
+    stopSpeaking?.();
+  }
+
+  // ---------- Озвучка голосом ----------
+  // Голос генерирует сервер (/tts), если не вышло — встроенный голос браузера.
+  const speech = [];
+  let stopSpeaking = null;
+  function say(text, volume = 0.9, lang = 'ru', priority = false) {
+    if (!text) return;
+    if (speech.length > 15) speech.pop();
+    const item = { text, volume, lang };
+    priority ? speech.unshift(item) : speech.push(item);
+    nextSpeech();
+  }
+  function nextSpeech() {
+    if (stopSpeaking || !speech.length) return;
+    const { text, volume, lang } = speech.shift();
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(guard);
+      stopSpeaking = null;
+      setTimeout(nextSpeech, 300);
+    };
+    const guard = setTimeout(() => stopSpeaking?.(), 45_000);
+    const vol = Math.min(1, Math.max(0, Number(volume ?? 0.9)));
+    const audio = new Audio(`/tts/${encodeURIComponent(key)}?l=${encodeURIComponent(lang || 'ru')}&t=${encodeURIComponent(text)}`);
+    audio.volume = vol;
+    audio.muted = muted;
+    const fallback = () => {
+      if (ended || muted || !('speechSynthesis' in window)) return end();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang === 'en' ? 'en-US' : lang || 'ru';
+      u.volume = vol;
+      u.onend = end; u.onerror = end;
+      stopSpeaking = () => { speechSynthesis.cancel(); end(); };
+      speechSynthesis.speak(u);
+    };
+    stopSpeaking = () => { audio.pause(); end(); };
+    audio.onended = end;
+    audio.onerror = fallback;
+    audio.play().catch(() => { audio.muted = true; audio.play().catch(end); });
   }
 
   // ---------- Текст ----------
@@ -283,6 +328,7 @@
       const msg = JSON.parse(e.data);
       if (msg.type === 'play') enqueue(msg.action, msg.event);
       if (msg.type === 'stop') stopAll();
+      if (msg.type === 'say') say(msg.text, msg.volume, msg.lang);
     };
     ws.onclose = () => { setTimeout(connect, Math.min(10_000, 1000 * ++retry)); };
   }

@@ -30,7 +30,7 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 
 // ---------- Конфиг ----------
-const baseAction = { type: 'animation', animation: 'banner', media: '', text: '', volume: 0.8, duration: 4, chromakey: false };
+const baseAction = { type: 'animation', animation: 'banner', media: '', text: '', volume: 0.8, duration: 4, chromakey: false, tts: '' };
 const baseRule = { enabled: true, users: '', giftName: '', keyword: '', minDiamonds: 0, battleOnly: false, cooldownSec: 0 };
 const DEFAULT_CONFIG = {
   username: '',
@@ -44,9 +44,11 @@ const DEFAULT_CONFIG = {
     { id: randomUUID(), title: 'Цель по алмазам', metric: 'diamonds', target: 1000 },
   ],
   widgets: { chatMax: 8, topCount: 5, topTitle: 'Топ дарителей' },
+  // Озвучка сообщений чата голосом
+  tts: { enabled: false, mode: 'all', command: '!г', template: '{nickname} пишет: {comment}', maxLen: 150, volume: 0.9, lang: 'ru', userCooldownSec: 10 },
   rules: [
     { ...baseRule, id: randomUUID(), name: 'Вход любого зрителя', event: 'join', cooldownSec: 3, action: { ...baseAction, text: 'Добро пожаловать, {nickname}!' } },
-    { ...baseRule, id: randomUUID(), name: 'Подарок от 100 💎 в батле', event: 'gift', minDiamonds: 100, battleOnly: true, action: { ...baseAction, animation: 'fireworks', text: '{nickname} — {giftName} x{count}!', duration: 5 } },
+    { ...baseRule, id: randomUUID(), name: 'Подарок от 100 💎 в батле', event: 'gift', minDiamonds: 100, battleOnly: true, action: { ...baseAction, animation: 'fireworks', text: '{nickname} — {giftName} x{count}!', tts: 'Спасибо, {nickname}, за {giftName}!', duration: 5 } },
     { ...baseRule, id: randomUUID(), name: 'Команда !салют в чате', event: 'chat', keyword: '!салют', cooldownSec: 30, action: { ...baseAction, animation: 'fireworks', text: '{nickname} запускает салют!' } },
     { ...baseRule, id: randomUUID(), name: 'Старт батла', event: 'battle_start', action: { ...baseAction, animation: 'shake', text: 'БАТЛ НАЧАЛСЯ! ⚔️' } },
     { ...baseRule, id: randomUUID(), name: 'Победа в батле', event: 'battle_win', action: { ...baseAction, animation: 'confetti', text: 'ПОБЕДА! 🏆 Спасибо всем!', duration: 6 } },
@@ -58,6 +60,7 @@ function loadConfig() {
   try { saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* первый запуск */ }
   const cfg = { ...structuredClone(DEFAULT_CONFIG), ...saved };
   cfg.widgets = { ...DEFAULT_CONFIG.widgets, ...(saved.widgets || {}) };
+  cfg.tts = { ...DEFAULT_CONFIG.tts, ...(saved.tts || {}) };
   cfg.rules = cfg.rules.map((r) => ({ ...baseRule, ...r, action: { ...baseAction, ...r.action } }));
   return cfg;
 }
@@ -138,6 +141,48 @@ app.get('/widget/:key/:name', (req, res) => {
   if (!keyOk(req.params.key)) return res.status(404).send('Неверная ссылка виджета');
   if (!['goal', 'top', 'chat'].includes(req.params.name)) return res.status(404).send('Нет такого виджета');
   res.sendFile(path.join(ROOT, 'public', 'widget.html'));
+});
+// Голос для озвучки: текст превращается в MP3 через Google Translate (бесплатно, без ключа)
+const TTS_LANGS = ['ru', 'uk', 'kk', 'uz', 'en'];
+const ttsCache = new Map();
+function ttsChunks(text, max = 180) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const out = [];
+  let cur = '';
+  for (let w of words) {
+    while (w.length > max) { out.push(w.slice(0, max)); w = w.slice(max); }
+    if ((cur + ' ' + w).trim().length > max) { out.push(cur); cur = w; } else cur = (cur + ' ' + w).trim();
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+async function synthesize(text, lang) {
+  const id = lang + '|' + text;
+  if (ttsCache.has(id)) return ttsCache.get(id);
+  const parts = [];
+  for (const chunk of ttsChunks(text)) {
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang}&q=${encodeURIComponent(chunk)}`;
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('TTS HTTP ' + r.status);
+    parts.push(Buffer.from(await r.arrayBuffer()));
+  }
+  const mp3 = Buffer.concat(parts);
+  ttsCache.set(id, mp3);
+  if (ttsCache.size > 200) ttsCache.delete(ttsCache.keys().next().value);
+  return mp3;
+}
+app.get('/tts/:key', async (req, res) => {
+  if (!keyOk(req.params.key)) return res.status(404).end();
+  const text = String(req.query.t || '').trim().slice(0, 400);
+  const lang = TTS_LANGS.includes(req.query.l) ? req.query.l : (config.tts?.lang || 'ru');
+  if (!text) return res.status(400).end();
+  try {
+    const mp3 = await synthesize(text, lang);
+    res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, max-age=3600' }).send(mp3);
+  } catch (e) {
+    log(`Озвучка не удалась: ${e.message}`, 'warn');
+    res.status(502).end();
+  }
 });
 app.get('/overlay.js', (_req, res) => res.sendFile(path.join(ROOT, 'public', 'overlay.js')));
 app.get('/widget.js', (_req, res) => res.sendFile(path.join(ROOT, 'public', 'widget.js')));
@@ -278,9 +323,33 @@ function trackStats(ev) {
   pushWidgets();
 }
 
+// Озвучка чата: читает сообщения зрителей голосом на оверлее
+const lastSpoken = new Map();
+const cleanForSpeech = (s) => String(s || '').replace(/https?:\/\/\S+|www\.\S+/gi, 'ссылка').replace(/(.)\1{4,}/g, '$1$1$1').replace(/\s+/g, ' ').trim();
+function speakChat(ev, { bypassCooldown = false } = {}) {
+  const t = config.tts || {};
+  if (!t.enabled) return;
+  let comment = String(ev.comment || '').trim();
+  const cmd = String(t.command || '').trim().toLowerCase();
+  if (t.mode === 'command') {
+    if (!cmd || !comment.toLowerCase().startsWith(cmd)) return;
+    comment = comment.slice(cmd.length).trim();
+  } else if (comment.startsWith('!')) return; // команды (!салют и т.п.) не читаем
+  comment = cleanForSpeech(comment).slice(0, Math.max(10, Number(t.maxLen) || 150));
+  if (!comment) return;
+  const key = ev.userId || ev.user || ev.nickname;
+  const now = Date.now();
+  if (!bypassCooldown && now - (lastSpoken.get(key) || 0) < (Number(t.userCooldownSec) || 0) * 1000) return;
+  lastSpoken.set(key, now);
+  if (lastSpoken.size > 5000) lastSpoken.clear();
+  const text = fillTemplate(t.template || '{comment}', { ...ev, comment, nickname: cleanForSpeech(ev.nickname) });
+  broadcast({ type: 'say', text, volume: Number(t.volume ?? 0.9), lang: t.lang }, 'overlay');
+}
+
 // Правило выше в списке важнее: срабатывает первое подходящее.
 function handleEvent(ev, { bypassCooldown = false } = {}) {
   trackStats(ev);
+  if (ev.type === 'chat') speakChat(ev, { bypassCooldown });
   if (ev.type === 'join' && !bypassCooldown) {
     const key = ev.userId || ev.user;
     if (Date.now() - (lastJoin.get(key) || 0) < (Number(config.joinCooldownMin) || 0) * 60_000) return;
@@ -298,7 +367,8 @@ function handleEvent(ev, { bypassCooldown = false } = {}) {
 }
 
 function playAction(action, ev, ruleName) {
-  const payload = { ...action, text: fillTemplate(action.text, ev), media: action.media ? `/media/${encodeURIComponent(action.media)}` : '' };
+  const tts = cleanForSpeech(fillTemplate(action.tts, { ...ev, nickname: cleanForSpeech(ev.nickname) }));
+  const payload = { ...action, tts, lang: config.tts?.lang || 'ru', text: fillTemplate(action.text, ev), media: action.media ? `/media/${encodeURIComponent(action.media)}` : '' };
   broadcast({ type: 'play', action: payload, event: ev }, 'overlay');
   log(`▶ ${ruleName}: ${payload.text || action.media || action.animation}`, 'play');
 }
@@ -459,6 +529,16 @@ app.put('/api/config', (req, res) => {
     rules: Array.isArray(b.rules) ? b.rules.map((r) => ({ ...baseRule, ...r, id: r.id || randomUUID(), action: { ...baseAction, ...r.action } })) : config.rules,
     goals: Array.isArray(b.goals) ? b.goals.map((g) => ({ id: g.id || randomUUID(), title: String(g.title || ''), metric: String(g.metric || 'likes'), target: Number(g.target) || 1 })) : config.goals,
     widgets: b.widgets ? { ...config.widgets, ...b.widgets } : config.widgets,
+    tts: b.tts ? {
+      enabled: Boolean(b.tts.enabled),
+      mode: b.tts.mode === 'command' ? 'command' : 'all',
+      command: String(b.tts.command ?? '').trim().slice(0, 20),
+      template: String(b.tts.template ?? '{comment}').slice(0, 200),
+      maxLen: Math.min(300, Math.max(10, Number(b.tts.maxLen) || 150)),
+      volume: Math.min(1, Math.max(0, Number(b.tts.volume ?? 0.9))),
+      lang: TTS_LANGS.includes(b.tts.lang) ? b.tts.lang : 'ru',
+      userCooldownSec: Math.max(0, Number(b.tts.userCooldownSec) || 0),
+    } : config.tts,
   };
   saveConfig();
   pushStatus();
@@ -522,6 +602,13 @@ app.post('/api/test', (req, res) => {
     return res.json({ ok: true });
   }
   res.status(400).json({ error: 'ruleId or event required' });
+});
+app.post('/api/say', (req, res) => {
+  const text = cleanForSpeech(req.body?.text).slice(0, 300);
+  if (!text) return res.status(400).json({ error: 'Пустой текст' });
+  broadcast({ type: 'say', text, volume: Number(config.tts?.volume ?? 0.9), lang: config.tts?.lang }, 'overlay');
+  log(`🔊 Озвучка (тест): ${text}`, 'play');
+  res.json({ ok: true });
 });
 app.post('/api/stop', (_req, res) => { broadcast({ type: 'stop' }, 'overlay'); res.json({ ok: true }); });
 

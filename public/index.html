@@ -86,6 +86,36 @@
     </div>
 
     <div class="card">
+      <h2>🔊 Озвучка чата</h2>
+      <p class="hint">Программа читает сообщения зрителей голосом. Звук идёт из оверлея, поэтому он попадает в эфир вместе с анимациями. Чтобы озвучивать подарки, входы и батлы, заполните поле «Озвучка» в нужном правиле справа.</p>
+      <label class="check"><input id="ttsEnabled" type="checkbox"> Читать сообщения чата вслух</label>
+      <div class="grid two">
+        <label>Что читать
+          <select id="ttsMode">
+            <option value="all">Все сообщения</option>
+            <option value="command">Только с командой</option>
+          </select>
+        </label>
+        <label id="ttsCommandBox">Команда<input id="ttsCommand" placeholder="!г"></label>
+        <label>Язык голоса
+          <select id="ttsLang">
+            <option value="ru">Русский</option>
+            <option value="uk">Українська</option>
+            <option value="kk">Қазақша</option>
+            <option value="uz">O‘zbekcha</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label>Один зритель не чаще, чем раз в (сек)<input id="ttsUserCooldownSec" type="number" min="0"></label>
+        <label>Макс. длина сообщения (символов)<input id="ttsMaxLen" type="number" min="10" max="300"></label>
+        <label>Громкость<input id="ttsVolume" type="range" min="0" max="1" step="0.05"></label>
+      </div>
+      <label>Как читать <span class="hint">{nickname} — имя, {comment} — сообщение</span><input id="ttsTemplate"></label>
+      <div class="row gap"><input id="ttsTest" value="Привет! Это проверка озвучки." aria-label="Текст для проверки"><button id="ttsTestBtn" class="small">▶ Прослушать</button></div>
+      <p class="hint">«Прослушать» играет голос здесь и на оверлее в эфире. Ссылки в сообщениях читаются как слово «ссылка», а команды вроде !салют не читаются.</p>
+    </div>
+
+    <div class="card">
       <h2>Настройки</h2>
       <label>Один зритель вызывает «вход» не чаще, чем раз в (мин)<input id="joinCooldownMin" type="number" min="0"></label>
       <label>Длительность батла, если TikTok не прислал конец (мин)<input id="battleLengthMin" type="number" min="1"></label>
@@ -176,6 +206,7 @@
       </label>
       <label><span data-medialabel>Файл</span><select data-f="action.media" class="media-select"></select></label>
       <label class="wide">Текст <span class="hint">{nickname} {user} {giftName} {count} {diamonds} {comment} {opponents}</span><input data-f="action.text"></label>
+      <label class="wide">🔊 Озвучка голосом <span class="hint">пусто = без голоса</span><input data-f="action.tts" placeholder="напр. Спасибо, {nickname}, за {giftName}!"></label>
       <label>Громкость<input data-f="action.volume" type="range" min="0" max="1" step="0.05"></label>
       <label><span data-durlabel>Длительность (сек)</span><input data-f="action.duration" type="number" min="0" step="0.5"></label>
       <label class="check" data-type="video"><input type="checkbox" data-f="action.chromakey"> Убрать зелёный фон</label>
