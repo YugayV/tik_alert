@@ -94,3 +94,7 @@ h3 { margin: 14px 0 8px; font-size: 13.5px; }
 .log .t { color: #6b6584; margin-right: 6px; }
 .log .ok { color: var(--ok); } .log .error { color: var(--err); } .log .warn { color: var(--warn); }
 .log .play { color: var(--accent2); } .log .muted { color: var(--muted); }
+
+.overlay-state { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 14px; line-height: 1.35; }
+.overlay-state.ok { background: rgba(34,197,94,.12); color: #86efac; }
+.overlay-state.err { background: rgba(255,45,117,.14); color: #ff9cbc; }

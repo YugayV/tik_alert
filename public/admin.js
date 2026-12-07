@@ -120,6 +120,12 @@
     bp.textContent = s.inBattle ? 'Батл: идёт ⚔️' : 'Батл: нет';
     bp.classList.toggle('on', s.inBattle);
     $('#overlayUrl').title = `Подключено оверлеев: ${s.overlays}`;
+    const os = $('#overlayState');
+    os.className = 'overlay-state ' + (s.overlays ? 'ok' : 'err');
+    os.textContent = s.overlays
+      ? `🟢 Оверлей подключён в LIVE Studio / OBS (${s.overlays}). Анимации и голос пойдут в эфир.`
+      : '🔴 В LIVE Studio оверлей не подключён: анимаций и голоса в эфире не будет. Добавьте ссылку выше как источник «Ссылка».';
+    $('#statusText').textContent = s.connected ? `В эфире: @${s.username}` : s.connecting ? 'Подключение…' : s.lastError === 'Эфир сейчас не идёт' ? 'Ждём начала эфира…' : s.lastError ? 'Ошибка подключения' : s.wantConnected ? 'Ожидание эфира…' : 'Не подключено';
   }
 
   // ---------- Журнал ----------

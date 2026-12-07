@@ -214,6 +214,7 @@ wss.on('connection', (ws, req) => {
     return;
   }
   ws.role = role;
+  ws.preview = q.has('preview'); // предпросмотр в панели не считается оверлеем эфира
   ws.send(JSON.stringify({ type: 'widgets', data: widgetSnapshot() }));
   if (role === 'admin') ws.send(JSON.stringify({ type: 'status', status: statusSnapshot() }));
   pushStatus();
@@ -258,7 +259,7 @@ function pushWidgets() { // не чаще 4 раз в секунду
 
 function statusSnapshot() {
   let overlays = 0;
-  for (const c of wss.clients) if (c.role === 'overlay' && c.readyState === 1) overlays++;
+  for (const c of wss.clients) if (c.role === 'overlay' && !c.preview && c.readyState === 1) overlays++;
   return {
     connected: state.connected, connecting: state.connecting, wantConnected: state.wantConnected,
     lastError: state.lastError, inBattle: state.inBattle, username: config.username, overlays,
@@ -468,8 +469,11 @@ async function connectTikTok() {
     state.connected = true;
     log(`Подключено к @${username} (комната ${st?.roomId ?? '?'})`, 'ok');
   } catch (e) {
-    state.lastError = e?.message || String(e);
-    log(`Не удалось подключиться: ${state.lastError}`, 'error');
+    const raw = e?.message || String(e);
+    const offline = /illegal secret key|isn't online|UserOffline|retrieve Room ID/i.test(raw) || e?.name === 'UserOfflineError';
+    state.lastError = offline ? 'Эфир сейчас не идёт' : raw;
+    if (offline) log(`@${username} сейчас не в эфире. Начните эфир, и программа подключится сама.`, 'warn');
+    else log(`Не удалось подключиться: ${raw}`, 'error');
     if (state.wantConnected && config.autoReconnect) scheduleReconnect();
   } finally {
     state.connecting = false;

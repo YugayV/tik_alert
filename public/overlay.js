@@ -346,7 +346,7 @@
   const key = location.pathname.split('/').filter(Boolean)[1] || '';
   let retry = 0;
   function connect() {
-    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=overlay&key=${encodeURIComponent(key)}`);
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=overlay&key=${encodeURIComponent(key)}${params.has('preview') ? '&preview' : ''}`);
     ws.onopen = () => { retry = 0; if (params.has('preview')) { hint.hidden = false; hint.textContent = 'Оверлей подключён'; } };
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);
