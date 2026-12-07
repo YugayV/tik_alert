@@ -16,6 +16,8 @@
   let current = null; // { stop() }
 
   function enqueue(action, event) {
+    // На большом эфире входы идут потоком: держим в очереди не больше 3 приветствий, лишние пропускаем
+    if (event?.type === 'join' && queue.filter((q) => q.event?.type === 'join').length >= 3) return;
     if (queue.length > 30) queue.shift(); // защита от лавины подарков
     queue.push({ action, event });
     next();
@@ -197,18 +199,20 @@
     gl.bindTexture(gl.TEXTURE_2D, tex);
     [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    let raf = 0;
+    let raf = 0, stopped = false;
+    const useVfc = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
     const draw = () => {
+      if (stopped) return;
       if (video.readyState >= 2) {
         if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
-      raf = requestAnimationFrame(draw);
+      raf = useVfc ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
     };
-    draw();
-    return { canvas, stop() { cancelAnimationFrame(raf); canvas.remove(); } };
+    if (useVfc) { video.addEventListener('loadeddata', draw, { once: true }); raf = video.requestVideoFrameCallback(draw); } else draw();
+    return { canvas, stop() { stopped = true; if (!useVfc) cancelAnimationFrame(raf); gl.getExtension('WEBGL_lose_context')?.loseContext(); canvas.remove(); } };
   }
 
   // ---------- Анимации ----------
@@ -258,6 +262,25 @@
   addEventListener('resize', resize);
   resize();
 
+  const glowCache = new Map();
+  function glowSprite(color) {
+    let c = glowCache.get(color);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.18, color);
+    grad.addColorStop(0.45, color + '55');
+    grad.addColorStop(1, color + '00');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    glowCache.set(color, c);
+    return c;
+  }
+  const MAX_PARTICLES = 900;
+
   function startParticles(kind, ms) {
     const W = innerWidth, H = innerHeight, until = performance.now() + ms - 600;
     const S = Math.min(W, H) / 400; // масштаб под размер экрана
@@ -284,6 +307,7 @@
   let last = 0;
   function tick(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (particles.length > MAX_PARTICLES) particles.splice(0, particles.length - MAX_PARTICLES);
     const f = dt * 60;
     for (const em of emitters) if (now < em.until && now - em.last > em.every) { em.last = now; em.fn(); }
     for (let i = emitters.length - 1; i >= 0; i--) if (now >= emitters[i].until) emitters.splice(i, 1);
@@ -304,9 +328,9 @@
         ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
       } else if (p.k === 'dot') {
         ctx.globalCompositeOperation = 'lighter';
-        ctx.fillStyle = p.c; ctx.shadowColor = p.c; ctx.shadowBlur = 12;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 0; ctx.globalCompositeOperation = 'source-over';
+        const r = p.s * 4;
+        ctx.drawImage(glowSprite(p.c), p.x - r, p.y - r, r * 2, r * 2);
+        ctx.globalCompositeOperation = 'source-over';
       } else if (p.k === 'emoji') {
         ctx.save(); ctx.translate(p.x + Math.sin(now / 400 + p.wob) * 12, p.y); ctx.rotate(p.r);
         ctx.font = `${p.s}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
