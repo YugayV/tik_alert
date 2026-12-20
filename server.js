@@ -1,4 +1,4 @@
-// LIVE Alerts — видео на вход, бонусные анимации на подарки и батлы, виджеты для TikTok LIVE.
+// LIVE Alerts — показывает ваши видео в эфире TikTok LIVE: по кнопке, на вход, подарок или подписку.
 // Локально: npm start → http://localhost:3939
 // В облаке (Railway): задайте ADMIN_PASSWORD и подключите Volume — см. README.md
 import express from 'express';
@@ -16,6 +16,7 @@ const STORAGE = process.env.STORAGE_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH
 const DATA_DIR = path.join(STORAGE, 'data');
 const MEDIA_DIR = path.join(STORAGE, 'media');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const CONFIG_BACKUP = path.join(DATA_DIR, 'config.v1.backup.json');
 const PORT = Number(process.env.PORT) || 3939;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SIGN_API_KEY = process.env.SIGN_API_KEY || process.env.EULER_API_KEY || '';
@@ -30,39 +31,45 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 
 // ---------- Конфиг ----------
-const baseAction = { type: 'animation', animation: 'banner', media: '', text: '', volume: 0.8, duration: 4, chromakey: false, tts: '' };
-const baseRule = { enabled: true, users: '', giftName: '', keyword: '', minDiamonds: 0, battleOnly: false, cooldownSec: 0 };
-const DEFAULT_CONFIG = {
-  username: '',
-  autoReconnect: true,
-  battleLengthMin: 6,
-  joinCooldownMin: 10,
-  overlayKey: randomBytes(12).toString('hex'),
-  sessionSecret: randomBytes(32).toString('hex'),
-  goals: [
-    { id: randomUUID(), title: 'Цель по лайкам', metric: 'likes', target: 10000 },
-    { id: randomUUID(), title: 'Цель по алмазам', metric: 'diamonds', target: 1000 },
-  ],
-  widgets: { chatMax: 8, topCount: 5, topTitle: 'Топ дарителей' },
-  // Озвучка сообщений чата голосом
-  tts: { enabled: false, mode: 'all', command: '!г', template: '{nickname} пишет: {comment}', maxLen: 150, volume: 0.9, lang: 'ru', userCooldownSec: 10 },
-  rules: [
-    { ...baseRule, id: randomUUID(), name: 'Вход любого зрителя', event: 'join', cooldownSec: 3, action: { ...baseAction, text: 'Добро пожаловать, {nickname}!' } },
-    { ...baseRule, id: randomUUID(), name: 'Подарок от 100 💎 в батле', event: 'gift', minDiamonds: 100, battleOnly: true, action: { ...baseAction, animation: 'fireworks', text: '{nickname} — {giftName} x{count}!', tts: 'Спасибо, {nickname}, за {giftName}!', duration: 5 } },
-    { ...baseRule, id: randomUUID(), name: 'Команда !салют в чате', event: 'chat', keyword: '!салют', cooldownSec: 30, action: { ...baseAction, animation: 'fireworks', text: '{nickname} запускает салют!' } },
-    { ...baseRule, id: randomUUID(), name: 'Старт батла', event: 'battle_start', action: { ...baseAction, animation: 'shake', text: 'БАТЛ НАЧАЛСЯ! ⚔️' } },
-    { ...baseRule, id: randomUUID(), name: 'Победа в батле', event: 'battle_win', action: { ...baseAction, animation: 'confetti', text: 'ПОБЕДА! 🏆 Спасибо всем!', duration: 6 } },
-  ],
-};
+const CONFIG_VERSION = 2;
+const EVENTS = { manual: 'Кнопка', join: 'Вход зрителя', gift: 'Подарок', follow: 'Подписка' };
+// Одна запись на каждый файл в media/: когда показывать и как
+const baseVideo = { media: '', enabled: true, event: 'manual', users: '', giftName: '', minDiamonds: 0, cooldownSec: 3, text: '', volume: 0.8, duration: 0, chromakey: false };
+const clamp = (v, min, max, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def; };
+function cleanVideo(v) {
+  return {
+    media: path.basename(String(v.media || '')),
+    enabled: v.enabled !== false,
+    event: Object.hasOwn(EVENTS, v.event) ? v.event : 'manual',
+    users: String(v.users ?? '').slice(0, 500),
+    giftName: String(v.giftName ?? '').slice(0, 100),
+    minDiamonds: clamp(v.minDiamonds, 0, 1e6, 0),
+    cooldownSec: clamp(v.cooldownSec, 0, 3600, 3),
+    text: String(v.text ?? '').slice(0, 200),
+    volume: clamp(v.volume, 0, 1, 0.8),
+    duration: clamp(v.duration, 0, 600, 0),
+    chromakey: Boolean(v.chromakey),
+  };
+}
 
 function loadConfig() {
   let saved = {};
-  try { saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* первый запуск */ }
-  const cfg = { ...structuredClone(DEFAULT_CONFIG), ...saved };
-  cfg.widgets = { ...DEFAULT_CONFIG.widgets, ...(saved.widgets || {}) };
-  cfg.tts = { ...DEFAULT_CONFIG.tts, ...(saved.tts || {}) };
-  cfg.rules = cfg.rules.map((r) => ({ ...baseRule, ...r, action: { ...baseAction, ...r.action } }));
-  return cfg;
+  if (fs.existsSync(CONFIG_FILE)) {
+    try { saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* повреждён: начинаем заново, копия сохраняется ниже */ }
+    // Настройки прежней версии (правила, озвучка, виджеты) сохраняем рядом, ничего не теряем
+    if (saved.version !== CONFIG_VERSION && !fs.existsSync(CONFIG_BACKUP)) fs.copyFileSync(CONFIG_FILE, CONFIG_BACKUP);
+  }
+  const old = (saved.rules || []).filter((r) => r.action?.type === 'video' && r.action.media)
+    .map((r) => ({ ...r, ...r.action, event: r.battleOnly ? 'manual' : r.event }));
+  const seen = new Set();
+  return {
+    version: CONFIG_VERSION,
+    username: String(saved.username || ''),
+    joinCooldownMin: clamp(saved.joinCooldownMin, 0, 1440, 10),
+    overlayKey: saved.overlayKey || randomBytes(12).toString('hex'),
+    sessionSecret: saved.sessionSecret || randomBytes(32).toString('hex'),
+    videos: (saved.videos || old).map((v) => cleanVideo({ ...baseVideo, ...v })).filter((v) => v.media && !seen.has(v.media) && seen.add(v.media)),
+  };
 }
 function saveConfig() {
   const tmp = CONFIG_FILE + '.tmp';
@@ -71,10 +78,15 @@ function saveConfig() {
 }
 let config = loadConfig();
 saveConfig();
-const publicConfig = () => {
-  const { sessionSecret, ...rest } = config;
-  return rest;
-};
+
+// Список видео = файлы в media/ (новые сверху) + их настройки
+const isMedia = (f) => /\.(mp4|webm|mov|m4v|png|jpe?g|gif|webp|apng|avif)$/i.test(f);
+function listVideos() {
+  return fs.readdirSync(MEDIA_DIR).filter(isMedia).map((name) => {
+    const st = fs.statSync(path.join(MEDIA_DIR, name));
+    return { ...baseVideo, ...config.videos.find((v) => v.media === name), media: name, size: st.size, mtime: st.mtimeMs };
+  }).sort((a, b) => b.mtime - a.mtime);
+}
 
 // ---------- Вход по паролю ----------
 const SESSION_COOKIE = 'la_session';
@@ -131,61 +143,13 @@ app.post('/login', (req, res) => {
 });
 app.post('/logout', (_req, res) => { res.clearCookie(SESSION_COOKIE); res.redirect('/login'); });
 
-// Оверлеи и виджеты: доступ по секретному ключу в ссылке (для TikTok LIVE Studio / OBS)
+// Оверлей: доступ по секретному ключу в ссылке (для TikTok LIVE Studio / OBS)
 const keyOk = (k) => typeof k === 'string' && k.length > 0 && safeEqual(k, config.overlayKey);
 app.get('/overlay/:key', (req, res) => {
   if (!keyOk(req.params.key)) return res.status(404).send('Неверная ссылка оверлея');
   res.sendFile(path.join(ROOT, 'public', 'overlay.html'));
 });
-app.get('/widget/:key/:name', (req, res) => {
-  if (!keyOk(req.params.key)) return res.status(404).send('Неверная ссылка виджета');
-  if (!['goal', 'top', 'chat'].includes(req.params.name)) return res.status(404).send('Нет такого виджета');
-  res.sendFile(path.join(ROOT, 'public', 'widget.html'));
-});
-// Голос для озвучки: текст превращается в MP3 через Google Translate (бесплатно, без ключа)
-const TTS_LANGS = ['ru', 'uk', 'kk', 'uz', 'en'];
-const ttsCache = new Map();
-function ttsChunks(text, max = 180) {
-  const words = text.split(/\s+/).filter(Boolean);
-  const out = [];
-  let cur = '';
-  for (let w of words) {
-    while (w.length > max) { out.push(w.slice(0, max)); w = w.slice(max); }
-    if ((cur + ' ' + w).trim().length > max) { out.push(cur); cur = w; } else cur = (cur + ' ' + w).trim();
-  }
-  if (cur) out.push(cur);
-  return out;
-}
-async function synthesize(text, lang) {
-  const id = lang + '|' + text;
-  if (ttsCache.has(id)) return ttsCache.get(id);
-  const parts = [];
-  for (const chunk of ttsChunks(text)) {
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang}&q=${encodeURIComponent(chunk)}`;
-    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
-    if (!r.ok) throw new Error('TTS HTTP ' + r.status);
-    parts.push(Buffer.from(await r.arrayBuffer()));
-  }
-  const mp3 = Buffer.concat(parts);
-  ttsCache.set(id, mp3);
-  if (ttsCache.size > 200) ttsCache.delete(ttsCache.keys().next().value);
-  return mp3;
-}
-app.get('/tts/:key', async (req, res) => {
-  if (!keyOk(req.params.key)) return res.status(404).end();
-  const text = String(req.query.t || '').trim().slice(0, 400);
-  const lang = TTS_LANGS.includes(req.query.l) ? req.query.l : (config.tts?.lang || 'ru');
-  if (!text) return res.status(400).end();
-  try {
-    const mp3 = await synthesize(text, lang);
-    res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, max-age=3600' }).send(mp3);
-  } catch (e) {
-    log(`Озвучка не удалась: ${e.message}`, 'warn');
-    res.status(502).end();
-  }
-});
 app.get('/overlay.js', (_req, res) => res.sendFile(path.join(ROOT, 'public', 'overlay.js')));
-app.get('/widget.js', (_req, res) => res.sendFile(path.join(ROOT, 'public', 'widget.js')));
 // Медиа нужны оверлею, поэтому открыты по ссылке (имена файлов знает только владелец)
 app.use('/media', express.static(MEDIA_DIR, { maxAge: '1h' }));
 
@@ -215,7 +179,6 @@ wss.on('connection', (ws, req) => {
   }
   ws.role = role;
   ws.preview = q.has('preview'); // предпросмотр в панели не считается оверлеем эфира
-  ws.send(JSON.stringify({ type: 'widgets', data: widgetSnapshot() }));
   if (role === 'admin') ws.send(JSON.stringify({ type: 'status', status: statusSnapshot() }));
   pushStatus();
   ws.on('close', pushStatus);
@@ -233,145 +196,66 @@ function log(text, kind = 'info') {
 }
 
 // ---------- Состояние трансляции ----------
-const state = {
-  connection: null, connected: false, connecting: false, wantConnected: false, lastError: '',
-  ownerId: '', inBattle: false, battleTimer: null, battleScores: {}, reconnectTimer: null,
-};
+const state = { connection: null, connected: false, connecting: false, wantConnected: false, lastError: '', reconnectTimer: null };
 const lastFired = new Map();
 const lastJoin = new Map();
-
-// Статистика эфира для виджетов
-const stats = { likes: 0, diamonds: 0, follows: 0, shares: 0, gifts: 0, joins: 0, top: new Map(), chat: [] };
-function resetStats() {
-  Object.assign(stats, { likes: 0, diamonds: 0, follows: 0, shares: 0, gifts: 0, joins: 0, top: new Map(), chat: [] });
-  pushWidgets();
-}
-function widgetSnapshot() {
-  const top = [...stats.top.values()].sort((a, b) => b.diamonds - a.diamonds).slice(0, 20);
-  const metrics = { likes: stats.likes, diamonds: stats.diamonds, follows: stats.follows, shares: stats.shares, gifts: stats.gifts, joins: stats.joins };
-  return { metrics, goals: config.goals, top, chat: stats.chat, settings: config.widgets };
-}
-let widgetTimer = null;
-function pushWidgets() { // не чаще 4 раз в секунду
-  if (widgetTimer) return;
-  widgetTimer = setTimeout(() => { widgetTimer = null; broadcast({ type: 'widgets', data: widgetSnapshot() }); }, 250);
-}
 
 function statusSnapshot() {
   let overlays = 0;
   for (const c of wss.clients) if (c.role === 'overlay' && !c.preview && c.readyState === 1) overlays++;
   return {
     connected: state.connected, connecting: state.connecting, wantConnected: state.wantConnected,
-    lastError: state.lastError, inBattle: state.inBattle, username: config.username, overlays,
+    lastError: state.lastError, username: config.username, overlays,
   };
 }
 const pushStatus = () => broadcast({ type: 'status', status: statusSnapshot() }, 'admin');
 
-function setBattle(on) {
-  clearTimeout(state.battleTimer);
-  state.inBattle = on;
-  if (on) {
-    state.battleTimer = setTimeout(() => { state.inBattle = false; log('Батл завершён по таймеру'); pushStatus(); },
-      Math.max(1, Number(config.battleLengthMin) || 6) * 60_000);
-  } else {
-    state.battleScores = {};
-  }
-  pushStatus();
-}
-
-// ---------- Правила ----------
-const EVENT_LABELS = {
-  join: 'Вход зрителя', gift: 'Подарок', chat: 'Сообщение в чате', follow: 'Подписка', share: 'Репост', like: 'Лайки',
-  battle_start: 'Старт батла', battle_end: 'Конец батла', battle_win: 'Победа в батле', battle_lose: 'Поражение в батле',
-};
+// ---------- Какое видео показать ----------
 const fillTemplate = (text, ev) => String(text || '').replace(/\{(\w+)\}/g, (_, k) => (ev[k] ?? '').toString());
+const norm = (s) => String(s || '').trim().replace(/^@/, '').toLowerCase();
+const userList = (v) => v.users.split(',').map(norm).filter(Boolean);
 
-function ruleMatches(rule, ev) {
-  if (!rule.enabled || rule.event !== ev.type) return false;
-  if (rule.battleOnly && !state.inBattle) return false;
-  const users = String(rule.users || '').split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean);
-  if (users.length && !users.includes(String(ev.user || '').toLowerCase())) return false;
-  if (ev.type === 'gift') {
-    if (rule.giftName && String(rule.giftName).trim().toLowerCase() !== String(ev.giftName || '').toLowerCase()) return false;
-    if ((Number(rule.minDiamonds) || 0) > (ev.diamonds || 0)) return false;
+function videoMatches(v, ev) {
+  if (!v.enabled || v.event !== ev.type) return false;
+  if (ev.type === 'join') {
+    const users = userList(v);
+    if (users.length && !users.includes(norm(ev.user))) return false;
   }
-  if (ev.type === 'like' && (Number(rule.minDiamonds) || 0) > (ev.count || 0)) return false;
-  if (ev.type === 'chat') {
-    const kw = String(rule.keyword || '').trim().toLowerCase();
-    if (kw && !String(ev.comment || '').toLowerCase().includes(kw)) return false;
+  if (ev.type === 'gift') {
+    if (v.giftName.trim() && norm(v.giftName) !== norm(ev.giftName)) return false;
+    if (v.minDiamonds > (ev.diamonds || 0)) return false;
   }
   return true;
 }
+// Важнее более точное условие: ник → название подарка → больше 💎. Среди равных — случайное видео.
+const rank = (v) => (v.event === 'join' && userList(v).length ? 1e8 : 0)
+  + (v.event === 'gift' ? (v.giftName.trim() ? 1e7 : 0) + v.minDiamonds : 0);
 
-function trackStats(ev) {
-  if (ev.type === 'like') stats.likes += ev.count || 1;
-  else if (ev.type === 'follow') stats.follows++;
-  else if (ev.type === 'share') stats.shares++;
-  else if (ev.type === 'join') stats.joins++;
-  else if (ev.type === 'gift') {
-    stats.gifts += ev.count || 1;
-    stats.diamonds += ev.diamonds || 0;
-    const key = ev.userId || ev.user || ev.nickname;
-    const t = stats.top.get(key) || { user: ev.user, nickname: ev.nickname, avatar: ev.avatar, diamonds: 0 };
-    t.diamonds += ev.diamonds || 0;
-    t.nickname = ev.nickname || t.nickname;
-    t.avatar = ev.avatar || t.avatar;
-    stats.top.set(key, t);
-  } else if (ev.type === 'chat') {
-    stats.chat.push({ id: randomUUID(), nickname: ev.nickname, avatar: ev.avatar, comment: ev.comment });
-    if (stats.chat.length > 30) stats.chat.shift();
-  } else return;
-  pushWidgets();
-}
-
-// Озвучка чата: читает сообщения зрителей голосом на оверлее
-const lastSpoken = new Map();
-const cleanForSpeech = (s) => String(s || '').replace(/https?:\/\/\S+|www\.\S+/gi, 'ссылка').replace(/(.)\1{4,}/g, '$1$1$1').replace(/\s+/g, ' ').trim();
-function speakChat(ev, { bypassCooldown = false } = {}) {
-  const t = config.tts || {};
-  if (!t.enabled) return;
-  let comment = String(ev.comment || '').trim();
-  const cmd = String(t.command || '').trim().toLowerCase();
-  if (t.mode === 'command') {
-    if (!cmd || !comment.toLowerCase().startsWith(cmd)) return;
-    comment = comment.slice(cmd.length).trim();
-  } else if (comment.startsWith('!')) return; // команды (!салют и т.п.) не читаем
-  comment = cleanForSpeech(comment).slice(0, Math.max(10, Number(t.maxLen) || 150));
-  if (!comment) return;
-  const key = ev.userId || ev.user || ev.nickname;
+function handleEvent(ev) {
   const now = Date.now();
-  if (!bypassCooldown && now - (lastSpoken.get(key) || 0) < (Number(t.userCooldownSec) || 0) * 1000) return;
-  lastSpoken.set(key, now);
-  if (lastSpoken.size > 5000) lastSpoken.clear();
-  const text = fillTemplate(t.template || '{comment}', { ...ev, comment, nickname: cleanForSpeech(ev.nickname) });
-  broadcast({ type: 'say', text, volume: Number(t.volume ?? 0.9), lang: t.lang }, 'overlay');
-}
-
-// Правило выше в списке важнее: срабатывает первое подходящее.
-function handleEvent(ev, { bypassCooldown = false } = {}) {
-  trackStats(ev);
-  if (ev.type === 'chat') speakChat(ev, { bypassCooldown });
-  if (ev.type === 'join' && !bypassCooldown) {
+  if (ev.type === 'join') {
     const key = ev.userId || ev.user;
-    if (Date.now() - (lastJoin.get(key) || 0) < (Number(config.joinCooldownMin) || 0) * 60_000) return;
-    lastJoin.set(key, Date.now());
+    if (now - (lastJoin.get(key) || 0) < config.joinCooldownMin * 60_000) return;
+    if (lastJoin.size > 20_000) lastJoin.clear();
+    lastJoin.set(key, now);
   }
-  const rule = config.rules.find((r) => ruleMatches(r, ev));
-  if (!rule) {
-    if (!['like', 'join', 'chat'].includes(ev.type)) log(`${EVENT_LABELS[ev.type] || ev.type}${ev.nickname ? ': ' + ev.nickname : ''} — нет подходящего правила`, 'muted');
+  const found = listVideos().filter((v) => videoMatches(v, ev));
+  if (!found.length) {
+    if (ev.type === 'gift') log(`🎁 ${ev.nickname}: ${ev.giftName} (${ev.diamonds} 💎) — видео не назначено`, 'muted');
     return;
   }
-  const now = Date.now();
-  if (!bypassCooldown && now - (lastFired.get(rule.id) || 0) < (Number(rule.cooldownSec) || 0) * 1000) return;
-  lastFired.set(rule.id, now);
-  playAction(rule.action, ev, rule.name);
+  const best = Math.max(...found.map(rank));
+  const ready = found.filter((v) => rank(v) === best && now - (lastFired.get(v.media) || 0) >= v.cooldownSec * 1000);
+  if (!ready.length) return;
+  const video = ready[Math.floor(Math.random() * ready.length)];
+  lastFired.set(video.media, now);
+  playVideo(video, ev);
 }
 
-function playAction(action, ev, ruleName) {
-  const tts = cleanForSpeech(fillTemplate(action.tts, { ...ev, nickname: cleanForSpeech(ev.nickname) }));
-  const payload = { ...action, tts, lang: config.tts?.lang || 'ru', text: fillTemplate(action.text, ev), media: action.media ? `/media/${encodeURIComponent(action.media)}` : '' };
-  broadcast({ type: 'play', action: payload, event: ev }, 'overlay');
-  log(`▶ ${ruleName}: ${payload.text || action.media || action.animation}`, 'play');
+function playVideo(v, ev) {
+  const action = { text: fillTemplate(v.text, ev), volume: v.volume, duration: v.duration, chromakey: v.chromakey, media: `/media/${encodeURIComponent(v.media)}` };
+  broadcast({ type: 'play', action, event: { type: ev.type, avatar: ev.avatar } }, 'overlay');
+  log(`▶ ${v.media} — ${EVENTS[ev.type]}${ev.nickname ? ': ' + ev.nickname : ''}`, 'play');
 }
 
 // ---------- Подключение к TikTok ----------
@@ -385,22 +269,6 @@ function userInfo(d) {
     userId: pick(u.userId, u.id, u.idStr, d?.userId, '') + '',
     avatar: pick(pic, d?.profilePictureUrl, ''),
   };
-}
-
-function finishBattle(reason) {
-  if (!state.inBattle) return;
-  const scores = state.battleScores;
-  const mine = state.ownerId ? scores[state.ownerId] : undefined;
-  let result = 'unknown';
-  if (mine !== undefined && Object.keys(scores).length > 1) {
-    const best = Math.max(...Object.entries(scores).filter(([k]) => k !== state.ownerId).map(([, v]) => v));
-    result = mine > best ? 'win' : mine < best ? 'lose' : 'draw';
-  }
-  setBattle(false);
-  log(`Батл завершён (${reason}), результат: ${result}`);
-  handleEvent({ type: 'battle_end', result, user: '', nickname: '' });
-  if (result === 'win') handleEvent({ type: 'battle_win', user: '', nickname: '' });
-  if (result === 'lose') handleEvent({ type: 'battle_lose', user: '', nickname: '' });
 }
 
 async function connectTikTok() {
@@ -417,7 +285,6 @@ async function connectTikTok() {
   state.connection = conn;
 
   conn.on(WebcastEvent.MEMBER, (d) => handleEvent({ type: 'join', ...userInfo(d) }));
-  conn.on(WebcastEvent.CHAT, (d) => handleEvent({ type: 'chat', ...userInfo(d), comment: String(d.comment || '') }));
 
   conn.on(WebcastEvent.GIFT, (d) => {
     const g = d.giftDetails || {};
@@ -430,32 +297,11 @@ async function connectTikTok() {
   });
 
   conn.on(WebcastEvent.FOLLOW, (d) => handleEvent({ type: 'follow', ...userInfo(d) }));
-  conn.on(WebcastEvent.SHARE, (d) => handleEvent({ type: 'share', ...userInfo(d) }));
-  conn.on(WebcastEvent.LIKE, (d) => handleEvent({ type: 'like', ...userInfo(d), count: Number(d.likeCount) || 1 }));
-
-  conn.on(WebcastEvent.LINK_MIC_BATTLE, (d) => {
-    const action = Number(d.action);
-    if (action === 5 || action === 6) return finishBattle('TikTok');
-    if (state.inBattle) return;
-    const names = Object.values(d.anchorInfo || {}).map((i) => i?.user?.nickName || i?.user?.nickname || i?.user?.displayId).filter(Boolean);
-    setBattle(true);
-    log(`Батл начался${names.length ? ': ' + names.join(' VS ') : ''}`);
-    handleEvent({ type: 'battle_start', user: '', nickname: names.join(' VS '), opponents: names.join(' VS ') });
-  });
-
-  conn.on(WebcastEvent.LINK_MIC_ARMIES, (d) => {
-    const scores = {};
-    for (const [id, army] of Object.entries(d.battleItems || {})) scores[id] = Number(army?.hostscore ?? army?.hostScore ?? army?.points ?? 0);
-    if (Object.keys(scores).length) state.battleScores = scores;
-    if (Number(d.battleStatus) === 2) return finishBattle('TikTok');
-    if (!state.inBattle && Number(d.battleStatus) === 1) setBattle(true);
-  });
-
   conn.on(WebcastEvent.STREAM_END, () => { log('Трансляция завершена', 'warn'); state.connected = false; pushStatus(); });
   conn.on('disconnected', () => {
     state.connected = false;
     pushStatus();
-    if (state.wantConnected && config.autoReconnect) scheduleReconnect();
+    if (state.wantConnected) scheduleReconnect();
   });
   conn.on('error', (e) => {
     const msg = e?.message || e?.info || e?.exception?.message || (typeof e === 'object' ? JSON.stringify(e).slice(0, 200) : String(e));
@@ -464,8 +310,6 @@ async function connectTikTok() {
 
   try {
     const st = await conn.connect();
-    const info = st?.roomInfo || conn.roomInfo || {};
-    state.ownerId = String(pick(info?.owner?.id_str, info?.owner?.id, info?.data?.owner?.id_str, info?.owner_user_id, '') || '');
     state.connected = true;
     log(`Подключено к @${username} (комната ${st?.roomId ?? '?'})`, 'ok');
   } catch (e) {
@@ -474,7 +318,7 @@ async function connectTikTok() {
     state.lastError = offline ? 'Эфир сейчас не идёт' : raw;
     if (offline) log(`@${username} сейчас не в эфире. Начните эфир, и программа подключится сама.`, 'warn');
     else log(`Не удалось подключиться: ${raw}`, 'error');
-    if (state.wantConnected && config.autoReconnect) scheduleReconnect();
+    if (state.wantConnected) scheduleReconnect();
   } finally {
     state.connecting = false;
     pushStatus();
@@ -514,41 +358,13 @@ const upload = multer({
     },
   }),
   limits: { fileSize: 300 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => cb(null, /^(video|image|audio)\//.test(file.mimetype)),
+  fileFilter: (_req, file, cb) => cb(null, isMedia(Buffer.from(file.originalname, 'latin1').toString('utf8'))),
 });
 
 app.get('/api/state', (_req, res) => res.json({
-  config: publicConfig(), status: statusSnapshot(), logs: logBuffer, events: EVENT_LABELS,
-  widgets: widgetSnapshot(), auth: Boolean(ADMIN_PASSWORD), cloud: IS_CLOUD,
+  username: config.username, overlayKey: config.overlayKey, videos: listVideos(),
+  status: statusSnapshot(), logs: logBuffer, auth: Boolean(ADMIN_PASSWORD),
 }));
-
-app.put('/api/config', (req, res) => {
-  const b = req.body || {};
-  config = {
-    ...config,
-    username: String(b.username ?? config.username).trim().replace(/^@/, ''),
-    autoReconnect: Boolean(b.autoReconnect ?? config.autoReconnect),
-    battleLengthMin: Number(b.battleLengthMin ?? config.battleLengthMin),
-    joinCooldownMin: Number(b.joinCooldownMin ?? config.joinCooldownMin),
-    rules: Array.isArray(b.rules) ? b.rules.map((r) => ({ ...baseRule, ...r, id: r.id || randomUUID(), action: { ...baseAction, ...r.action } })) : config.rules,
-    goals: Array.isArray(b.goals) ? b.goals.map((g) => ({ id: g.id || randomUUID(), title: String(g.title || ''), metric: String(g.metric || 'likes'), target: Number(g.target) || 1 })) : config.goals,
-    widgets: b.widgets ? { ...config.widgets, ...b.widgets } : config.widgets,
-    tts: b.tts ? {
-      enabled: Boolean(b.tts.enabled),
-      mode: b.tts.mode === 'command' ? 'command' : 'all',
-      command: String(b.tts.command ?? '').trim().slice(0, 20),
-      template: String(b.tts.template ?? '{comment}').slice(0, 200),
-      maxLen: Math.min(300, Math.max(10, Number(b.tts.maxLen) || 150)),
-      volume: Math.min(1, Math.max(0, Number(b.tts.volume ?? 0.9))),
-      lang: TTS_LANGS.includes(b.tts.lang) ? b.tts.lang : 'ru',
-      userCooldownSec: Math.max(0, Number(b.tts.userCooldownSec) || 0),
-    } : config.tts,
-  };
-  saveConfig();
-  pushStatus();
-  pushWidgets();
-  res.json({ ok: true, config: publicConfig() });
-});
 
 app.post('/api/overlay-key', (_req, res) => {
   config.overlayKey = randomBytes(12).toString('hex');
@@ -558,21 +374,31 @@ app.post('/api/overlay-key', (_req, res) => {
   res.json({ ok: true, overlayKey: config.overlayKey });
 });
 
-app.get('/api/media', (_req, res) => {
-  const files = fs.readdirSync(MEDIA_DIR).filter((f) => !f.startsWith('.')).map((f) => {
-    const st = fs.statSync(path.join(MEDIA_DIR, f));
-    return { name: f, size: st.size, mtime: st.mtimeMs };
-  }).sort((a, b) => b.mtime - a.mtime);
-  res.json(files);
+app.get('/api/videos', (_req, res) => res.json(listVideos()));
+app.post('/api/videos', upload.array('files', 20), (req, res) => {
+  const files = (req.files || []).map((f) => f.filename);
+  for (const f of files) log(`Загружено: ${f}`, 'ok');
+  if (!files.length) return res.status(400).json({ error: 'Подходят видео MP4, WebM, MOV и картинки GIF, PNG, JPG' });
+  res.json({ ok: true, files });
 });
-app.post('/api/media', upload.array('files', 20), (req, res) => {
-  for (const f of req.files || []) log(`Загружен файл ${f.filename}`, 'ok');
-  res.json({ ok: true, files: (req.files || []).map((f) => f.filename) });
+const findVideo = (req, res, next) => {
+  req.video = listVideos().find((v) => v.media === req.params.name);
+  return req.video ? next() : res.status(404).json({ error: 'Видео не найдено' });
+};
+app.put('/api/videos/:name', findVideo, (req, res) => {
+  const video = cleanVideo({ ...req.video, ...req.body, media: req.video.media });
+  config.videos = [...config.videos.filter((v) => v.media !== video.media), video];
+  saveConfig();
+  res.json({ ok: true, video });
 });
-app.delete('/api/media/:name', (req, res) => {
-  const p = path.join(MEDIA_DIR, path.basename(req.params.name));
-  if (!fs.existsSync(p)) return res.status(404).json({ error: 'not found' });
-  fs.unlinkSync(p);
+app.delete('/api/videos/:name', findVideo, (req, res) => {
+  fs.unlinkSync(path.join(MEDIA_DIR, req.video.media));
+  config.videos = config.videos.filter((v) => v.media !== req.video.media);
+  saveConfig();
+  res.json({ ok: true });
+});
+app.post('/api/videos/:name/play', findVideo, (req, res) => {
+  playVideo(req.video, { type: 'manual', nickname: 'Зритель', user: 'viewer', giftName: 'Rose', count: 1, diamonds: 1 });
   res.json({ ok: true });
 });
 
@@ -582,45 +408,19 @@ app.post('/api/connect', (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/disconnect', async (_req, res) => { await disconnectTikTok(true); log('Отключено'); res.json({ ok: true }); });
-app.post('/api/battle', (req, res) => {
-  const on = Boolean(req.body?.on);
-  setBattle(on);
-  log(on ? 'Батл включён вручную' : 'Батл выключен вручную');
-  res.json({ ok: true });
-});
-app.post('/api/stats/reset', (_req, res) => { resetStats(); log('Счётчики виджетов сброшены'); res.json({ ok: true }); });
-
-app.post('/api/test', (req, res) => {
-  const { ruleId, event } = req.body || {};
-  const fake = { user: 'test_user', nickname: 'Тестовый зритель', giftName: 'Роза', count: 5, diamonds: 5, comment: 'Привет!', opponents: 'Вы VS Соперник' };
-  if (ruleId) {
-    const rule = config.rules.find((r) => r.id === ruleId);
-    if (!rule) return res.status(404).json({ error: 'rule not found' });
-    playAction(rule.action, { ...fake, ...event }, rule.name + ' (тест)');
-    return res.json({ ok: true });
-  }
-  if (event?.type) {
-    log(`Тест события: ${EVENT_LABELS[event.type] || event.type}`, 'muted');
-    if (event.type === 'battle_start') setBattle(true);
-    handleEvent({ ...fake, userId: 'test-' + Math.random(), ...event }, { bypassCooldown: true });
-    return res.json({ ok: true });
-  }
-  res.status(400).json({ error: 'ruleId or event required' });
-});
-app.post('/api/say', (req, res) => {
-  const text = cleanForSpeech(req.body?.text).slice(0, 300);
-  if (!text) return res.status(400).json({ error: 'Пустой текст' });
-  broadcast({ type: 'say', text, volume: Number(config.tts?.volume ?? 0.9), lang: config.tts?.lang }, 'overlay');
-  log(`🔊 Озвучка (тест): ${text}`, 'play');
-  res.json({ ok: true });
-});
 app.post('/api/stop', (_req, res) => { broadcast({ type: 'stop' }, 'overlay'); res.json({ ok: true }); });
+
+app.use((err, _req, res, _next) => {
+  const big = err.code === 'LIMIT_FILE_SIZE';
+  log(big ? 'Файл больше 300 МБ, сожмите видео' : `Ошибка: ${err.message}`, 'error');
+  res.status(big ? 413 : 500).json({ error: big ? 'Файл больше 300 МБ, сожмите видео' : err.message });
+});
 
 server.listen(PORT, () => {
   console.log(`\n  LIVE Alerts запущен на порту ${PORT}${ADMIN_PASSWORD ? ' (вход по паролю)' : ' (локальный режим, без пароля)'}`);
   if (!IS_CLOUD) console.log(`  Панель: http://localhost:${PORT}\n`);
   console.log(`  Файлы хранятся в: ${STORAGE}\n`);
-  if (config.username && config.autoReconnect) {
+  if (config.username) {
     log(`Автоподключение к @${config.username}…`);
     connectTikTok().catch((e) => log(e.message, 'error'));
   }

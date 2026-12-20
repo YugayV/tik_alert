@@ -12,18 +12,10 @@
   body.green { background: #00ff00; }
   body.preview { background: repeating-conic-gradient(#222 0 25%, #2b2b2b 0 50%) 0 0 / 40px 40px; }
   #stage { position: fixed; inset: 0; }
-  #stage.shake { animation: shake .6s cubic-bezier(.36,.07,.19,.97) 3; }
-  @keyframes shake {
-    10%, 90% { transform: translate(-4px, 2px) rotate(-.5deg); }
-    20%, 80% { transform: translate(8px, -4px) rotate(.8deg); }
-    30%, 50%, 70% { transform: translate(-14px, 6px) rotate(-1deg); }
-    40%, 60% { transform: translate(14px, -6px) rotate(1deg); }
-  }
   video, img.media, canvas.media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  canvas#fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
   .banner {
-    position: absolute; left: 50%; top: 22%; transform: translate(-50%, 0);
+    position: absolute; left: 50%; bottom: 12%; transform: translate(-50%, 0);
     display: flex; align-items: center; gap: 18px;
     width: max-content; max-width: 92vw; padding: 18px 34px 18px 18px; border-radius: 999px;
     background: linear-gradient(90deg, rgba(15,10,30,.92), rgba(40,10,50,.92));
@@ -38,28 +30,14 @@
   .banner.out { animation: bannerOut .45s ease-in both; }
   .banner img { width: 1.8em; height: 1.8em; border-radius: 50%; border: 3px solid var(--accent2); object-fit: cover; flex: none; }
   .banner span { overflow-wrap: anywhere; }
-  .banner.over-video { top: auto; bottom: 12%; }
   @keyframes bannerIn { from { opacity: 0; transform: translate(-50%, -60px) scale(.6); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
   @keyframes bannerOut { to { opacity: 0; transform: translate(-50%, 40px) scale(.8); } }
-
-  .bigtext {
-    position: absolute; left: 0; right: 0; top: 40%; text-align: center; padding: 0 4vw;
-    color: #fff; font-size: clamp(36px, 10vw, 120px); line-height: 1.05;
-    text-shadow: 0 0 24px var(--accent), 0 4px 0 #000;
-    will-change: transform, opacity;
-    animation: bigIn .6s cubic-bezier(.2,1.8,.4,1) both;
-  }
-  .bigtext.glow { animation: bigIn .6s cubic-bezier(.2,1.8,.4,1) both, pulse 1s ease-in-out .6s infinite alternate; }
-  .bigtext.out { animation: fadeOut .4s ease-in both; }
-  @keyframes bigIn { from { opacity: 0; transform: scale(3); } to { opacity: 1; transform: scale(1); } }
-  @keyframes pulse { to { transform: scale(1.06); filter: brightness(1.25); } }
-  @keyframes fadeOut { to { opacity: 0; transform: scale(.9); } }
 
   #hint { position: fixed; left: 12px; bottom: 10px; color: #8a8; font: 12px system-ui; opacity: .7; }
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="fx"></canvas></div>
+<div id="stage"></div>
 <div id="hint" hidden></div>
 <script src="/overlay.js"></script>
 </body>

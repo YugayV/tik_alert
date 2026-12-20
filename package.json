@@ -2,7 +2,7 @@
   "name": "tiktok-live-alerts",
   "version": "1.0.0",
   "private": true,
-  "description": "Видео на вход зрителей и бонусные анимации на подарки и батлы для TikTok LIVE",
+  "description": "Ваши видео в эфире TikTok LIVE: по кнопке, на вход, подарок или подписку",
   "type": "module",
   "main": "server.js",
   "scripts": {
